@@ -99,6 +99,7 @@ sub expo_floor {
   my %floor = (
     "Alexander"        => 16,
     "Adventure"        =>  1,
+    "Adventure Hall"   =>  1,
     "Aster"            => 16,
     "Club Lounge"      => 15,
     "Connection"       =>  1,
@@ -111,6 +112,8 @@ sub expo_floor {
     "Journey/Creation" =>  1,
     "Knowledge"        =>  1,
     "Living Room"      =>  2,
+    "Living Room Left" =>  2,
+    "Living Room Right"=>  2,
     "Nirvana A"        =>  2,
     "Nirvana B"        =>  2,
     "Nirvana C"        =>  2,
@@ -135,6 +138,10 @@ sub expo_floor {
   my $room = shift;
   if ($room =~ /^C(\d)\d+$/) {
     return $1;
+  } elsif ($room =~ /^EG\d+$/) {
+    return 80;
+  } elsif ($room =~ /^EX\d+$/) {
+    return 90;
   }
   if ($room =~ /\D/) {
     die "ERROR: No floor for room $room" unless exists $floor{$room};
