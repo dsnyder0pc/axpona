@@ -1,15 +1,25 @@
-#!/usr/bin/env perl
-use URL::Encode qw(url_encode_utf8);
-use warnings;
-use strict;
+#!/usr/bin/env python3
+"""add_links
 
-while (<>) {
-  chomp;
-  my ($location, @exhibitors) = split /\t/;
-  print $location, "\t";
-  foreach my $exhibitor (@exhibitors) {
-    my $duck_link = "https://duckduckgo.com/?q=!ducky+";
-    $duck_link .= url_encode($location);
-    print $duck_link, "\n";
-  }
-}
+Reads tab-delimited rows of <location>\t<exhibitors...> and prints DuckDuckGo
+"I'm Feeling Ducky" links. Uses only the Python 3 standard library.
+"""
+
+import sys
+from urllib.parse import quote_plus
+
+
+def main():
+    for line in sys.stdin:
+        line = line.rstrip("\r\n")
+        parts = line.split("\t")
+        location = parts[0]
+        exhibitors = parts[1:]
+        sys.stdout.write(f"{location}\t")
+        for _exhibitor in exhibitors:
+            duck_link = "https://duckduckgo.com/?q=!ducky+" + quote_plus(location)
+            sys.stdout.write(f"{duck_link}\n")
+
+
+if __name__ == "__main__":
+    main()

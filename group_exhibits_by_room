@@ -1,201 +1,197 @@
-#!/usr/bin/env perl
-################################################################################
-#
-#  group_exhibits_by_room
-#
-#  Read a tab-delimited list of Exhibit brands followed by a comma-separated
-#  list of rooms. Group the exhibits by convention center floor and room and
-#  print the results to the terminal.
-#
-################################################################################
-use warnings;
-use strict;
+#!/usr/bin/env python3
+"""group_exhibits_by_room
 
-########################################
-#
-#  Organize exhibitors into a
-#  data structure that keeps up with
-#  a unique list (set) of brands that
-#  are assigned to each room.
-#
-#  exhibits{room}{brands}
-#
-my (%exhibits, @brands);
-while (<>) {
-  s/"+//g; s/\s+$//;
-  my ($company, $rooms_csv, $brands_pipe) = split /\t/;
-  next if "Company Name" eq $company or not defined $rooms_csv or $rooms_csv =~ /^\s*$/;
-  if (defined $brands_pipe) {
-      $brands_pipe =~ s/Brands - //ig if defined $brands_pipe;
-      @brands = split(/\|/, $brands_pipe);
-  } else {
-    undef @brands;
-  }
-  my %brand_names;
-  foreach my $id ($company, @brands) {
-    $id =~ s/^\s+//; $id =~ s/\s+$//;
-    $brand_names{$id}++;
-  }
-  my @brands_in_room = sort keys %brand_names;
-  my @rooms = split /\s*,\s*/, $rooms_csv;
-  foreach my $room (@rooms) {
-    foreach my $brand (@brands_in_room) {
-      $exhibits{$room}{$brand}++;
-    }
-  }
+Reads a tab-delimited list of Exhibitor names followed by a comma-separated
+list of rooms/booths (and optional pipe-delimited brands column), groups
+exhibits by floor and room, and prints a tab-separated table to stdout.
+
+Uses only the Python 3 standard library (no pip/external packages required).
+"""
+
+from collections import defaultdict
+import re
+import sys
+
+# Fallback floor lookup for named rooms that do not include a floor prefix
+# (e.g. "1- Adventure Hall" or "1620- Alexander" are auto-detected from their prefix).
+KNOWN_ROOM_FLOORS = {
+    "Adventure": 1,
+    "Adventure Hall": 1,
+    "Alexander": 16,
+    "Aster": 16,
+    "Club Lounge": 15,
+    "Connection": 1,
+    "Epiphany": 2,
+    "Euphoria": 2,
+    "Exploration": 1,
+    "Imagination": 1,
+    "Innovation": 1,
+    "Inspiration": 1,
+    "Journey/Creation": 1,
+    "Knowledge": 1,
+    "Living Room": 2,
+    "Living Room Left": 2,
+    "Living Room Right": 2,
+    "Nirvana A": 2,
+    "Nirvana B": 2,
+    "Nirvana C": 2,
+    "Perfection": 1,
+    "Prosperity": 2,
+    "Schaumburg A": 1,
+    "Schaumburg B": 1,
+    "Schaumburg C": 1,
+    "Schaumburg D": 1,
+    "Schaumburg E": 1,
+    "Schaumburg F": 1,
+    "Schaumburg G": 1,
+    "Schaumburg H": 1,
+    "Serenity": 2,
+    "Studio": 2,
+    "Utopia A": 2,
+    "Utopia B": 2,
+    "Utopia C": 2,
+    "Utopia D": 2,
+    "Utopia Lounge": 2,
 }
 
-########################################
-#
-#  Because we care about order, build
-#  a new data structure with rooms
-#  sorted by floor and name/number.
-#
-#  If exactly the same exhibitors
-#  or brands appear in multiple rooms
-#  that are on the same floor, combine
-#  them into a single, comma-separated
-#  location. For example, instead of
-#  listing SVS twice, just say that
-#  they will be in "1442, 1444"
-#
-my (@exhibits_sorted, %exhibit_idx);
-foreach my $room (sort by_booth_number keys %exhibits) {
-  my $list_of_brands_in_room = join ", ", sort keys %{$exhibits{$room}};
-  if (exists $exhibit_idx{$list_of_brands_in_room} and 
-      expo_floor($room) eq
-      expo_floor($exhibits_sorted[$exhibit_idx{$list_of_brands_in_room}][0][0]))
-  {
-    push @{$exhibits_sorted[$exhibit_idx{$list_of_brands_in_room}][0]}, $room;
-  } else {
-    push @exhibits_sorted, [[$room], $list_of_brands_in_room];
-    $exhibit_idx{$list_of_brands_in_room} = $#exhibits_sorted;
-  }
-}
+UNKNOWN_FLOOR = 999
 
-########################################
-#
-#  Print each room and which brands
-#  will be in them to the terminal.
-#  Add floor dividors when we change
-#  floors.
-#
-my $previous_floor = 0;
-foreach my $exhibit (@exhibits_sorted) {
-  print "\n\t", floor_name(expo_floor($exhibit->[0][0])), "\n\n"
-    if expo_floor($exhibit->[0][0]) != $previous_floor;
-  print join(", ", @{$exhibit->[0]}), "\t", $exhibit->[1], "\n";
-  $previous_floor = expo_floor($exhibit->[0][0]);
-}
 
-########################################
-#
-#  expo_floor()
-#
-#  Given an exhibit room or booth
-#  return the floor number.
-#
-sub expo_floor {
-  my %floor = (
-    "Alexander"        => 16,
-    "Adventure"        =>  1,
-    "Adventure Hall"   =>  1,
-    "Aster"            => 16,
-    "Club Lounge"      => 15,
-    "Connection"       =>  1,
-    "Epiphany"         =>  2,
-    "Euphoria"         =>  2,
-    "Exploration"      =>  1,
-    "Imagination"      =>  1,
-    "Innovation"       =>  1,
-    "Inspiration"      =>  1,
-    "Journey/Creation" =>  1,
-    "Knowledge"        =>  1,
-    "Living Room"      =>  2,
-    "Living Room Left" =>  2,
-    "Living Room Right"=>  2,
-    "Nirvana A"        =>  2,
-    "Nirvana B"        =>  2,
-    "Nirvana C"        =>  2,
-    "Perfection"       =>  1,
-    "Prosperity"       =>  2,
-    "Schaumburg A"     =>  1,
-    "Schaumburg B"     =>  1,
-    "Schaumburg C"     =>  1,
-    "Schaumburg D"     =>  1,
-    "Schaumburg E"     =>  1,
-    "Schaumburg F"     =>  1,
-    "Schaumburg G"     =>  1,
-    "Schaumburg H"     =>  1,
-    "Serenity"         =>  2,
-    "Studio"           =>  2,
-    "Utopia A"         =>  2,
-    "Utopia B"         =>  2,
-    "Utopia C"         =>  2,
-    "Utopia D"         =>  2,
-    "Utopia Lounge"    =>  2,
-  );
-  my $room = shift;
-  if ($room =~ /^C(\d)\d+$/) {
-    return $1;
-  } elsif ($room =~ /^EG\d+$/) {
-    return 80;
-  } elsif ($room =~ /^EX\d+$/) {
-    return 90;
-  }
-  if ($room =~ /\D/) {
-    die "ERROR: No floor for room $room" unless exists $floor{$room};
-    return $floor{$room};
-  } elsif ($room > 8000) {
-    return substr($room, 0, 1)."0";
-  } else {
-    return substr($room, 0, length($room)-2);  # two digit room numbers per floor
-  }
-}
+def floor_from_number(num_str):
+    num = int(num_str)
+    if num > 8000:
+        return int(num_str[0] + "0")
+    if len(num_str) > 2:
+        return int(num_str[:-2])
+    return num
 
-########################################
-#
-#  by_booth_number()
-#
-#  A sort routine that enables us to
-#  sort rooms by floor number followed
-#  by name or number.
-#
-sub by_booth_number {
-  if ($a =~ /\D/ and $b =~ /\D/) {  # both terms are words
-    return expo_floor($a) <=> expo_floor($b) || $a cmp $b;
-  } elsif ($a =~ /\D/) {            # only first term is a word
-    return expo_floor($a) <=> expo_floor($b) || -1;
-  } elsif ($b =~ /\D/) {            # only second term is a word
-    return expo_floor($a) <=> expo_floor($b) || 1;
-  } else {                          # both terms are numbers
-    return expo_floor($a) <=> expo_floor($b) || $a <=> $b;
-  }
-}
 
-########################################
-#
-#  floor_name()
-#
-#  Given a floor number, return
-#  suitable text to use for the floor
-#  dividers.
-#
-sub floor_name {
-  my $floor = shift;
-  die "ERROR: floor $floor out of range"
-    unless (0 < $floor and $floor < 20) or $floor >= 80;
-  if ($floor == 1) {
-    return $floor, "st floor";
-  } elsif ($floor == 2) {
-    return "Mezzanine";
-  } elsif ($floor == 3) {
-    return $floor, "rd floor";
-  } elsif ($floor == 80) {
-    return "Ear Gear Exhibit";
-  } elsif ($floor == 90) {
-    return "Expo Hall";
-  } else {
-    return $floor, "th floor";
-  }
-}
+def parse_room_tokens(rooms_csv):
+    """Split a comma-separated location string into (room_name, inferred_floor) pairs."""
+    # Handle legacy "1442- 1444" style where two numeric rooms were separated by "- "
+    normalized = re.sub(r"(\d)\s*-\s*(\d)", r"\1, \2", rooms_csv)
+    results = []
+    for raw_token in re.split(r"\s*,\s*", normalized.strip()):
+        token = raw_token.strip()
+        if not token:
+            continue
+        # Extract floor prefix from patterns like "1- Adventure Hall" or "1620- Alexander"
+        prefixed = re.match(r"^(\d+)\s*-\s*(.+)$", token)
+        if prefixed:
+            floor = floor_from_number(prefixed.group(1))
+            room_name = prefixed.group(2).strip()
+            results.append((room_name, floor))
+        else:
+            results.append((token, None))
+    return results
+
+
+def infer_floor(room, hinted_floor=None):
+    if hinted_floor is not None:
+        return hinted_floor
+    m = re.match(r"^C(\d)\d+$", room)
+    if m:
+        return int(m.group(1))
+    if re.match(r"^EG\d+$", room):
+        return 80
+    if re.match(r"^EX\d+$", room):
+        return 90
+    if room.isdigit():
+        return floor_from_number(room)
+    if room in KNOWN_ROOM_FLOORS:
+        return KNOWN_ROOM_FLOORS[room]
+    return UNKNOWN_FLOOR
+
+
+def floor_name(floor):
+    if floor == 1:
+        return "1st floor"
+    if floor == 2:
+        return "Mezzanine"
+    if floor == 3:
+        return "3rd floor"
+    if floor == 80:
+        return "Ear Gear Exhibit"
+    if floor == 90:
+        return "Expo Hall"
+    if floor == UNKNOWN_FLOOR:
+        return "Other / Unassigned"
+    if 0 < floor < 20:
+        return f"{floor}th floor"
+    return f"Floor {floor}"
+
+
+def room_sort_key(room, room_floors):
+    floor = room_floors[room]
+    if room.isdigit():
+        return (floor, 1, int(room), "")
+    return (floor, 0, 0, room)
+
+
+def main():
+    exhibits = defaultdict(set)
+    room_floors = {}
+    unknown_rooms = set()
+
+    for line in sys.stdin:
+        line = line.replace('"', "").rstrip()
+        if not line:
+            continue
+        parts = line.split("\t")
+        company = parts[0]
+        rooms_csv = parts[1] if len(parts) > 1 else ""
+        brands_pipe = parts[2] if len(parts) > 2 else None
+
+        if company == "Company Name" or not rooms_csv.strip():
+            continue
+
+        brand_names = {company.strip()}
+        if brands_pipe is not None:
+            cleaned_pipe = re.sub(r"Brands - ", "", brands_pipe, flags=re.IGNORECASE)
+            for b in cleaned_pipe.split("|"):
+                b = b.strip()
+                if b:
+                    brand_names.add(b)
+
+        for room, hinted_floor in parse_room_tokens(rooms_csv):
+            floor = infer_floor(room, hinted_floor)
+            if floor == UNKNOWN_FLOOR:
+                unknown_rooms.add(room)
+            # Prefer a known/hinted floor over UNKNOWN_FLOOR if the same room appears multiple times
+            if room not in room_floors or room_floors[room] == UNKNOWN_FLOOR:
+                room_floors[room] = floor
+            exhibits[room].update(brand_names)
+
+    if unknown_rooms:
+        print(
+            "WARNING: Unrecognized room(s) placed in 'Other / Unassigned': "
+            + ", ".join(sorted(unknown_rooms)),
+            file=sys.stderr,
+        )
+
+    # Sort rooms by floor and name/number; combine identical brand sets on the same floor
+    exhibits_sorted = []
+    exhibit_idx = {}
+    for room in sorted(exhibits.keys(), key=lambda r: room_sort_key(r, room_floors)):
+        brands_str = ", ".join(sorted(exhibits[room]))
+        floor = room_floors[room]
+        if (
+            brands_str in exhibit_idx
+            and floor == room_floors[exhibits_sorted[exhibit_idx[brands_str]][0][0]]
+        ):
+            exhibits_sorted[exhibit_idx[brands_str]][0].append(room)
+        else:
+            exhibit_idx[brands_str] = len(exhibits_sorted)
+            exhibits_sorted.append(([room], brands_str))
+
+    previous_floor = None
+    for rooms, brands_str in exhibits_sorted:
+        floor = room_floors[rooms[0]]
+        if floor != previous_floor:
+            print(f"\n\t{floor_name(floor)}\n")
+        print(f"{', '.join(rooms)}\t{brands_str}")
+        previous_floor = floor
+
+
+if __name__ == "__main__":
+    main()

@@ -1,92 +1,145 @@
-#!/usr/bin/env perl
-################################################################################
-#
-#  extract_exhibits
-#
-#  Parses a "Webpage, Single File" *.mhtml save of
-#  https://axpona.com/exhibitors/ to extract Exhibitor names
-#  followed by a comma-separated list of rooms and booths
-#
-################################################################################
-use Encode;
-use warnings;
-use strict;
+#!/usr/bin/env python3
+"""extract_exhibits
 
-binmode(STDOUT, ":encoding(UTF-8)");
+Parses a "Webpage, Single File" (*.mhtml) or *.html save of
+https://axpona.com/exhibitors/ and prints tab-separated rows of:
 
-########################################
-#
-#  *.mhtml files split long lines by
-#  appending a "=" character at the
-#  point where they are split. So, lets
-#  read all of the lines, joining
-#  the splits whenever we find a line
-#  that ends with an "=".
-#
-my @lines;
-while (<>) {
-  s/\r\n$//;
-  if (@lines and $lines[$#lines] =~ /=$/) {
-    chop $lines[$#lines];
-    $lines[$#lines] .= $_;
-  } else {
-    push @lines, $_;
-  }
+    <Exhibitor Name>\t<Comma-separated locations>
+
+Uses only the Python 3 standard library (no pip/external packages required).
+"""
+
+import email
+import email.policy
+from html.parser import HTMLParser
+from pathlib import Path
+import re
+import sys
+
+COMPANY_CLASSES = {
+    "uww_exh_list_companyname",
+    "uww_exh_list_grid_companyname",
+    "uww_exh_list_grid_companynamealways",
 }
-
-open(my $fh, ">", "lines.txt");
-binmode($fh, ":encoding(UTF-8)");
-print $fh join("\n", @lines), "\n";
-close $fh;
-
-########################################
-#
-#  Look for Exhibitor brands and booths
-#  in the webpage download. Fortunately,
-#  these are marked using CSS in a
-#  consistent fashion.  When we have a
-#  $brand + $booths combo, print them
-#  to the terminal.
-#
-my ($brand, $booths, @brands);
-foreach (@lines) {
-  if (/ class=3D"uww_exh_list_(?:grid_)?companyname(?:always)?[^>]+>([^<]+)</) {
-    $brand = $1;
-    $brand =~ s/&amp;/&/g;
-    $brand =~ s/&nbsp;/ /g;
-    $brand =~ s/^\s+//; $brand =~ s/\s+$//;  # remove leading/trailing whitespace
-    $brand =~ s/\s\s+/ /;  # remove duplicate spaces
-    $brand =~ s/,//g;  # remove commas
-    $brand = decode_symbols($brand);
-    push @brands, $brand;
-    next;
-  }
-  if (defined $brand and / class=3D"uww_exh_list_boothNumber">(?:Booth|Location):\s*(?:\d+\s*- )?([^<]+)</) {
-    $booths = $1;
-    $booths =~ s/^\s+//; $booths =~ s/\s+$//; $booths =~ s/\b\d+-\s+//g;
-    $booths =~ s/\d+ - //g; $booths =~ s/(\d)- /$1, /g;
-    print $brand, "\t", $booths, "\n";
-    undef $brand;
-    next;
-  }
-}
-
-my $row = 0;
-open($fh, ">", "brands.txt");
-binmode($fh, ":encoding(UTF-8)");
-print $fh map {(++$row % 4) ? "$_\n" : "$_\n\n"} sort {lc($a) cmp lc($b)} @brands;
-print $fh "\n" if 0 == (++$row % 4);
-close $fh;
+BOOTH_CLASS = "uww_exh_list_boothNumber"
 
 
-sub decode_symbols {
-  my $string = shift;
-  my $decoded_string = $string;
-  while ($string =~ m{((?:=[0-9a-f][0-9a-f])+)}ig) {
-    my $hex_string = $1;
-    $hex_string =~ s/^=//;
-    my $symbol = decode("utf8", pack("C*", map { hex($_) } split(/=/, $hex_string)));
-    $decoded_string =~ s/=$hex_string/$symbol/;
-  }
-  $decoded_string;
-}
+def load_html(raw_bytes):
+    """Extract and decode the HTML document from an MHTML or plain HTML byte buffer."""
+    msg = email.message_from_bytes(raw_bytes, policy=email.policy.default)
+    if msg.is_multipart():
+        for part in msg.walk():
+            if part.get_content_type() == "text/html":
+                content = part.get_content()
+                if isinstance(content, bytes):
+                    return content.decode("utf-8", errors="replace")
+                return content
+    return raw_bytes.decode("utf-8", errors="replace")
+
+
+def clean_company_name(text):
+    text = text.replace("\xa0", " ")
+    text = re.sub(r"\s+", " ", text).strip()
+    text = text.replace(",", "")
+    return text
+
+
+def clean_locations(text):
+    text = text.replace("\xa0", " ")
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text:
+        return ""
+    match = re.match(r"^(?:Booth|Location):\s*(.+)$", text, re.IGNORECASE)
+    if not match:
+        return ""
+    return match.group(1).strip()
+
+
+class ExhibitorHTMLParser(HTMLParser):
+    """Stream-parses exhibitor names and booth/location divs from the AXPONA page."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self._capture_kind = None
+        self._capture_depth = 0
+        self._buffer = []
+        self._current_brand = None
+        self.brands = []
+        self.exhibits = []
+
+    def handle_starttag(self, tag, attrs):
+        if self._capture_kind is not None:
+            self._capture_depth += 1
+            return
+
+        class_attr = dict(attrs).get("class", "")
+        classes = set(class_attr.split())
+        if classes & COMPANY_CLASSES:
+            self._capture_kind = "company"
+            self._capture_depth = 1
+            self._buffer = []
+        elif BOOTH_CLASS in classes:
+            self._capture_kind = "booth"
+            self._capture_depth = 1
+            self._buffer = []
+
+    def handle_endtag(self, tag):
+        if self._capture_kind is None:
+            return
+        self._capture_depth -= 1
+        if self._capture_depth > 0:
+            return
+
+        text = "".join(self._buffer)
+        kind = self._capture_kind
+        self._capture_kind = None
+        self._buffer = []
+
+        if kind == "company":
+            brand = clean_company_name(text)
+            if brand:
+                self._current_brand = brand
+                self.brands.append(brand)
+        elif kind == "booth":
+            if self._current_brand is not None:
+                locations = clean_locations(text)
+                if locations:
+                    self.exhibits.append((self._current_brand, locations))
+                self._current_brand = None
+
+    def handle_data(self, data):
+        if self._capture_kind is not None:
+            self._buffer.append(data)
+
+
+def write_brands_file(brands, path="brands.txt"):
+    sorted_brands = sorted(brands, key=lambda s: s.lower())
+    lines = []
+    for idx, brand in enumerate(sorted_brands, start=1):
+        lines.append(brand)
+        if idx % 4 == 0:
+            lines.append("")
+    if (len(sorted_brands) + 1) % 4 == 0:
+        lines.append("")
+    Path(path).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+
+
+def main():
+    if len(sys.argv) > 1:
+        raw_bytes = Path(sys.argv[1]).read_bytes()
+    else:
+        raw_bytes = sys.stdin.buffer.read()
+
+    html_text = load_html(raw_bytes)
+    parser = ExhibitorHTMLParser()
+    parser.feed(html_text)
+    parser.close()
+
+    for brand, locations in parser.exhibits:
+        print(f"{brand}\t{locations}")
+
+    write_brands_file(parser.brands)
+
+
+if __name__ == "__main__":
+    main()
